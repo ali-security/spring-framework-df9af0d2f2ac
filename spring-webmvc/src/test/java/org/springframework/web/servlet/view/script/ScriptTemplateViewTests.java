@@ -18,6 +18,8 @@ package org.springframework.web.servlet.view.script;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -33,6 +35,7 @@ import javax.script.ScriptEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledForJreRange;
+import org.junit.jupiter.api.io.TempDir;
 
 import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.context.ApplicationContextException;
@@ -279,6 +282,28 @@ public class ScriptTemplateViewTests {
 		for (String location : escapeLocations("log4j2-test.xml")) {
 			assertThat(this.view.getResource(location)).as(location).isNull();
 		}
+	}
+
+	@Test  // CVE-2026-47884, upstream 38a35e0c
+	public void getResourceRejectsSchemePrefixedLocation(@TempDir Path temporaryFolder) throws Exception {
+		Path location = Files.createDirectory(temporaryFolder.resolve("templates"));
+		Files.write(location.resolve("template.txt"), "public".getBytes(StandardCharsets.UTF_8));
+		for (String name : new String[] {"file:template.txt", "url:template.txt", "classpath:template.txt"}) {
+			Files.write(location.resolve(name), "secret".getBytes(StandardCharsets.UTF_8));
+		}
+		MockServletContext servletContext = new MockServletContext();
+		this.wac.setServletContext(servletContext);
+		this.wac.refresh();
+		this.view.setEngine(mock(InvocableScriptEngine.class));
+		this.configurer.setRenderFunction("render");
+		this.view.setResourceLoaderPath(location.toUri().toString());
+		this.view.setApplicationContext(this.wac);
+
+		assertThat(this.view.getResource("template.txt")).isNotNull();
+		assertThat(this.view.getResource("file:template.txt")).isNull();
+		assertThat(this.view.getResource("/file:template.txt")).isNull();
+		assertThat(this.view.getResource("url:template.txt")).isNull();
+		assertThat(this.view.getResource("classpath:template.txt")).isNull();
 	}
 
 	/**
